@@ -36,7 +36,12 @@ def atomic_write_text(path: Path, content: str) -> None:
     )
     try:
         try:
-            os.write(fd, content.encode("utf-8"))
+            remaining = memoryview(content.encode("utf-8"))
+            while remaining:
+                written = os.write(fd, remaining)
+                if written <= 0:
+                    raise OSError("Cache write made no progress")
+                remaining = remaining[written:]
             os.fsync(fd)
         finally:
             os.close(fd)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -31,7 +32,7 @@ def test_atomic_write_text_leaves_original_on_mid_write_failure(
     original_content = '{"original": true}'
     target.write_text(original_content, encoding="utf-8")
 
-    real_write = __import__("os").write
+    real_write = os.write
 
     def crash_after_open(fd, data, *args, **kwargs):  # pragma: no cover
         if len(data) > 0 and data == b"new payload":
@@ -44,6 +45,34 @@ def test_atomic_write_text_leaves_original_on_mid_write_failure(
         atomic_write_text(target, "new payload")
 
     assert target.read_text(encoding="utf-8") == original_content
+
+
+def test_atomic_write_text_retries_short_writes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "out.json"
+    real_write = os.write
+
+    def short_write(fd: int, data: memoryview) -> int:
+        return real_write(fd, data[:2])
+
+    monkeypatch.setattr(os, "write", short_write)
+    atomic_write_text(target, "中文!")
+    assert target.read_bytes() == "中文!".encode("utf-8")
+
+
+def test_atomic_write_text_preserves_original_on_zero_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "out.json"
+    target.write_text("original", encoding="utf-8")
+    monkeypatch.setattr(os, "write", lambda fd, data: 0)
+
+    with pytest.raises(OSError):
+        atomic_write_text(target, "replacement")
+
+    assert target.read_text(encoding="utf-8") == "original"
+    assert list(tmp_path.iterdir()) == [target]
 
 
 def test_atomic_write_text_round_trip(tmp_path: Path) -> None:
